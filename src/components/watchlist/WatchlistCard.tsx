@@ -6,7 +6,6 @@ import { TickerLabel } from "@/components/shared/TickerLabel";
 import { ChevronDown, ChevronRight, ArrowUp, ArrowDown, Clock } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { LiveWatchItem } from "@/hooks/usePortfolioData";
-import { currencyUnit } from "@/lib/moverSafety";
 import { WatchlistSparkline } from "./WatchlistSparkline";
 import type { WatchlistTrajectory } from "@/hooks/useWatchlistHistory";
 import type { WatchlistScoreEntry } from "@/hooks/useWatchlistScores";
@@ -141,66 +140,9 @@ const TINT_STYLE: Record<NonNullable<Props["tint"]>, CSSProperties> = {
   },
 };
 
-/**
- * Infer currency from ticker exchange suffix when the WATCHLIST sheet
- * doesn't carry an explicit CURRENCY column for the row.
- *   .DE/.F/.PA/.AS/.MI/.MC/.LS/.BR/.VI/.HE → EUR
- *   .T/.JP                                 → JPY
- *   .L                                     → GBX (London listings quote in pence by default)
- *   .ST                                    → SEK
- *   .CO                                    → DKK
- *   .OL                                    → NOK
- *   .TO/.V                                 → CAD
- *   .AX                                    → AUD
- *   .HK                                    → HKD
- *   .SW                                    → CHF
- */
-function inferCurrencyFromTicker(ticker: string | undefined): string | null {
-  if (!ticker) return null;
-  const m = ticker.toUpperCase().match(/\.([A-Z]{1,3})$/);
-  if (!m) return null;
-  const sfx = m[1];
-  const map: Record<string, string> = {
-    DE: "EUR", F: "EUR", PA: "EUR", AS: "EUR", MI: "EUR", MC: "EUR",
-    LS: "EUR", BR: "EUR", VI: "EUR", HE: "EUR", IR: "EUR",
-    T: "JPY", JP: "JPY",
-    L: "GBX",
-    ST: "SEK", CO: "DKK", OL: "NOK",
-    TO: "CAD", V: "CAD",
-    AX: "AUD", HK: "HKD", SW: "CHF",
-  };
-  return map[sfx] ?? null;
-}
-
-/**
- * Currency-aware price formatting.
- * Symbols: € EUR, ¥ JPY, £ GBP, p suffix GBX/GBp, kr SEK/DKK/NOK, C$ CAD, A$ AUD, HK$ HKD, CHF, $ USD/default.
- *
- * `currency` may come from the WATCHLIST sheet's CURRENCY column; if absent
- * or "USD" while the ticker has a non-US exchange suffix, infer from the suffix.
- */
-function formatPrice(n: number | null | undefined, currency?: string, ticker?: string): string {
-  if (n == null || !Number.isFinite(n)) return "—";
-  let c = (currency ?? "").trim().toUpperCase();
-  // If sheet says USD (default) but ticker carries an exchange suffix, prefer the suffix
-  const inferred = inferCurrencyFromTicker(ticker);
-  if ((!c || c === "USD") && inferred) c = inferred;
-  if (!c) c = "USD";
-
-  let prefix = "$";
-  let suffix = "";
-  if (c === "EUR") prefix = "€";
-  else if (c === "JPY") prefix = "¥";
-  else if (c === "GBP") prefix = "£";
-  // Pence BEFORE pounds: "GBp".toUpperCase() === "GBP", so test the raw sheet currency for pence first.
-  else if (currencyUnit(currency) === "GBX" || c === "GBX") { prefix = ""; suffix = "p"; }
-  else if (c === "SEK" || c === "DKK" || c === "NOK") { prefix = ""; suffix = " kr"; }
-  else if (c === "CAD") prefix = "C$";
-  else if (c === "AUD") prefix = "A$";
-  else if (c === "HKD") prefix = "HK$";
-  else if (c === "CHF") { prefix = ""; suffix = " CHF"; }
-  const decimals = Math.abs(n) >= 1000 ? 0 : 2;
-  return `${prefix}${n.toLocaleString("en-GB", { maximumFractionDigits: decimals, minimumFractionDigits: decimals })}${suffix}`;
+/** WATCHLIST P is authoritative, including case-sensitive GBp. */
+function formatPrice(n: number | null | undefined, currency?: string, _ticker?: string): string {
+  return fmtCcy(n, currency ?? "");
 }
 
 function formatZone(zone: EntryZone | null, currency?: string, ticker?: string): string {
@@ -513,7 +455,7 @@ export function WatchlistCard({ row, variant, hideActions, tint = "none", action
   const tintStyle = TINT_STYLE[tint];
   // ARCHIVE rows never show SCORES buy_low/buy_high: re-engage level = WL I, gap = E / I − 1.
   const isArchiveRow = normStatusToken(item.status).startsWith("ARCHIVE");
-  const archiveGap = archiveGapPct(row.currentPrice ?? item.current, item.triggerPriceNumeric);
+  const archiveGap = archiveGapPct(item.current, item.triggerPriceNumeric);
 
   // ── Compact desktop variant ──
   if (isCompact && !showFull) {
@@ -556,7 +498,7 @@ export function WatchlistCard({ row, variant, hideActions, tint = "none", action
           <StackBadge value={item.stack_layer} />
           <ProfileChip profile={row.return_profile} subtype={row.compounder_subtype} />
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-dim)" }}>
-            Cur <span style={{ color: "var(--text)" }}>{formatPrice(row.currentPrice, item.currency, item.ticker)}</span>
+            Cur <span style={{ color: "var(--text)" }} title={currencyAffix(item.currency).code}>{formatPrice(row.currentPrice, item.currency, item.ticker)}</span>
           </span>
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-dim)" }}>
             {isArchiveRow
@@ -762,7 +704,7 @@ export function WatchlistCard({ row, variant, hideActions, tint = "none", action
         <div style={{ display: "flex", flexDirection: "column", gap: 2, fontFamily: "var(--font-mono)", fontSize: 10, minWidth: 180 }}>
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ color: "var(--text-dim)" }}>Current:</span>
-            <span style={{ color: "var(--text)", fontWeight: 600 }}>
+            <span style={{ color: "var(--text)", fontWeight: 600 }} title={currencyAffix(item.currency).code}>
               {formatPrice(row.currentPrice, item.currency, item.ticker)}
             </span>
             <TrajectoryArrow pct={change7dPct} />

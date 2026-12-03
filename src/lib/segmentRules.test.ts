@@ -44,4 +44,48 @@ describe("segment rules C29.1", () => {
     expect(fmtCcy(120, "GBp")).toBe("120.00p");
     expect(archiveGapPct(90, 100)).toBeCloseTo(-10);
   });
+  it("matches all 24 archive-zone names in the 27 November digest", () => {
+    const fresh = ["TER", "AMAT", "4970.T", "6264.T", "6590.T", "093370.KS"];
+    const handled = ["7735.T", "7729.T", "2360.TW", "6481.T", "5016.T", "6266.T", "AXTI", "ASPI"];
+    const dismissed = ["3436.T", "6370.T", "IVSO", "ESP", "FORM", "064760.KQ"];
+    const data = ["3363.TWO", "6187.TWO", "4022.T"];
+    const trackers = [
+      ...handled.map((ticker) => tr({ ticker, dedupe_key: `${ticker}|CATALYST_WATCH|2026-12-01`, status: "OPEN", action_type: "CATALYST_WATCH" })),
+      ...dismissed.map((ticker) => tr({ ticker, dedupe_key: `AUTO:${ticker}:RESET:2026-11-01` })),
+    ];
+    const results = [...fresh, ...handled, ...dismissed, "6871.T", ...data].map((ticker) =>
+      segmentRow(row({ ticker, archiveReason: ticker === "6871.T" ? "SUB_WEAK" : "VALUATION" }), trackers));
+    expect(results).toHaveLength(24);
+    expect(resetChipLabel(results)).toBe("RESET 14 · 6 new");
+    for (const [state, names] of [["NEW", fresh], ["HANDLED", handled], ["S1", dismissed], ["S2", ["6871.T"]], ["S3", data]] as const) {
+      expect(results.filter((r) => r.state === state).map((r) => r.ticker)).toEqual(names);
+    }
+    expect(results.filter((r) => r.suppressed)).toHaveLength(7);
+  });
+  it("moves only CHG.L and ACLS from 70 parked rows to DATA", () => {
+    const parked = Array.from({ length: 68 }, (_, i) => row({ ticker: `P${i}`, band: "BENCH" }));
+    const results = [...parked,
+      row({ ticker: "CHG.L", band: "BENCH", triggerPrice: null, trigger: "below £2.10" }),
+      row({ ticker: "ACLS", band: "", triggerPrice: null, trigger: "" }),
+    ].map((r) => segmentRow(r, []));
+    expect(results.filter((r) => r.segment === "PARKED")).toHaveLength(68);
+    expect(results.filter((r) => r.segment === "DATA").map((r) => r.ticker)).toEqual(["CHG.L", "ACLS"]);
+  });
+  it("S1 wins over S3 and S2 wins over S3", () => {
+    const r = row({ ticker: "4022.T" });
+    expect(segmentRow(r, [tr({ ticker: "4022.T", dedupe_key: "AUTO:4022.T:RESET:2026-11-01" })]).state).toBe("S1");
+    expect(segmentRow({ ...r, archiveReason: "THESIS_KILL" }, []).state).toBe("S2");
+  });
+  it("missing history skips frozen-price suppression without failing the row", () => {
+    expect(segmentRow(row({}), [], undefined).state).toBe("NEW");
+    expect(closesFrozen(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"].map((date) => ({ date, close: 5 })))).toBe(false);
+  });
+  it("sheet currency wins even for pence and Nordic prefixes", () => {
+    expect(fmtCcy(120, "GBp")).toBe("120.00p");
+    expect(fmtCcy(120, "GBP")).toBe("£120.00");
+    expect(fmtCcy(2.5, "TWD")).toBe("NT$2.50");
+    expect(fmtCcy(3497, "JPY")).toBe("¥3,497");
+    for (const currency of ["SEK", "DKK", "NOK"]) expect(fmtCcy(20, currency)).toBe("kr 20.00");
+    expect(fmtCcy(20, "CHF")).toBe("CHF 20.00");
+  });
 });

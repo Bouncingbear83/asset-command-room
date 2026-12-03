@@ -97,7 +97,8 @@ export function segmentRow(row: SegRow, trackers: SegTracker[], closes?: { date:
     if (s1.hit) return { ...base, segment: "RESET", state: "S1", test: "S1 dismissed at this level", reason: s1.reason, trackerKey: s1.key, suppressed: true };
     const ab = String(row.archiveReason ?? "").match(S2_AB_TOKENS);
     const txt = String(row.trigger ?? "").match(S2_TEXT) ?? String(row.reviewNote ?? "").match(S2_TEXT);
-    if (ab || txt) return { ...base, segment: "RESET", state: "S2", test: "S2 price cannot re-open", reason: (ab ?? txt)![0], trackerKey: s1.key, suppressed: true };
+    const s2Reason = ab?.[0] ?? txt?.[0];
+    if (s2Reason) return { ...base, segment: "RESET", state: "S2", test: "S2 price cannot re-open", reason: s2Reason, trackerKey: s1.key, suppressed: true };
     const s3Why = DATA_FIX_TICKERS.includes(t) ? "DATA_FIX ticker" : row.current == null ? "price blank" : closesFrozen(closes) ? "last 5 weekday closes identical" : "";
     if (s3Why) return { ...base, segment: "DATA", state: "S3", test: "S3 price not live", reason: `S3 price not live (${s3Why})`, trackerKey: s1.key };
     const open = trackers.find((r) => up(r.ticker) === t && up(r.status) === "OPEN" &&

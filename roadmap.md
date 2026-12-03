@@ -1,3 +1,5 @@
+- [x] Audit C29.1 Watchlist parity brief: sheet currency authoritative, RESET label corrected, full-row debug despite filters, per-symbol frozen-history failure isolation; 307 tests pass and owner preview verified (129 rows, RESET 7 · 0 new, DATA 3, PARKED 80, suppressed 4).
+- [ ] Compare first-five-weekday digest parity and apply the kill criterion (>2 mismatching runs); blocked on operator daily digests after deployment.
 - [x] Tracker UPDATE v1.4: strict partial patches and service-only transactional RPC; 44 regression tests pass, pre-deploy and deployed scratch acceptance a-g plus rollback/null/identity/mismatch checks pass; tracker-write only deployed and verified 2026-11-15 19:15 UTC, scratch rows deleted.
 - [x] Investigate VAULT_META_UPSERT, add safe diagnostics/count guard and 100-row support, pass 39 tests and live 50/100-note/source_ref checks, deploy tracker-write only; historical timeout cause remains unconfirmed (03:00 logs unavailable).
 - [x] Price-history housekeeping: NO_FEED allowed, requested mappings verified, NO FEED label tested; deleted 2,238 orphan rows and 89 frozen-feed rows; protected ticker counts unchanged.

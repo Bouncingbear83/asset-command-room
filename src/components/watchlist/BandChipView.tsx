@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Chip, ChipGroup } from "@/components/shared/filters";
 import { TickerLabel } from "@/components/shared/TickerLabel";
 import { WatchlistCard, type DerivedRow } from "./WatchlistCard";
-import { segmentRow, type SegResult, type SegTracker } from "@/lib/segmentRules";
+import { segmentRow, resetChipLabel, type SegResult, type SegTracker } from "@/lib/segmentRules";
 import { BAND_CHIPS, matchesChip, normBand, normStatusToken, distToTriggerPct, defaultChip, type BandChip } from "@/lib/watchlistBands";
 
 interface GateRow { ticker: string; action_type: string; due_date: string; summary: string }
@@ -44,12 +44,19 @@ function useRecentCloses(tickers: string[]) {
   const [m, setM] = useState<Record<string, { date: string; close: number }[]>>({});
   const key = tickers.join(",");
   useEffect(() => {
-    if (!tickers.length) return;
+    if (!tickers.length) { setM({}); return; }
     let off = false;
-    Promise.all(tickers.map((t) => supabase.rpc("get_price_series", { p_ticker: t, p_days: 14, p_max_points: 500 })
+    Promise.allSettled(tickers.map((t) => supabase.rpc("get_price_series", { p_ticker: t, p_days: 14, p_max_points: 500 })
       .then(({ data, error }) => { if (error) throw error; return [t, (data ?? []) as { date: string; close: number }[]] as const; })))
-      .then((pairs) => { if (!off) setM(Object.fromEntries(pairs)); })
-      .catch((e) => console.warn("[segments] price history unavailable; S3 stale-price test skipped", e));
+      .then((results) => {
+        if (off) return;
+        const pairs = results.flatMap((result, i) => {
+          if (result.status === "fulfilled") return [result.value];
+          console.warn(`[segments] price history unavailable for ${tickers[i]}; S3 stale-price test skipped`, result.reason);
+          return [];
+        });
+        setM(Object.fromEntries(pairs));
+      });
     return () => { off = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -67,24 +74,25 @@ const mono = (size: number, color: string) => ({ fontFamily: "var(--font-mono)",
 
 interface Props {
   rows: DerivedRow[];
+  allRows?: DerivedRow[];
   chip: BandChip | null;
   onChip: (c: BandChip) => void;
   actionCounts: Record<string, number>;
   onActionClick: (t: string) => void;
 }
 
-export default function BandChipView({ rows, chip, onChip, actionCounts, onActionClick }: Props) {
+export default function BandChipView({ rows, allRows = rows, chip, onChip, actionCounts, onActionClick }: Props) {
   const gates = useGateRows();
   const trackers = useSegTrackers();
   const [showSuppressed, setShowSuppressed] = useState(false);
   const debug = typeof window !== "undefined" && isSegmentsDebug();
-  const resetTickers = useMemo(() => rows
+  const resetTickers = useMemo(() => allRows
     .filter((r) => normStatusToken(r.item.status).startsWith("ARCHIVE") && normBand((r.item as any).band) === "ZONE")
-    .map((r) => r.item.ticker).filter(Boolean).sort(), [rows]);
+    .map((r) => r.item.ticker).filter(Boolean).sort(), [allRows]);
   const closes = useRecentCloses(resetTickers);
   const segs = useMemo(() => {
     const m = new Map<DerivedRow, SegResult>();
-    for (const r of rows) {
+    for (const r of allRows) {
       const it = r.item as any;
       m.set(r, segmentRow({
         ticker: it.ticker, status: it.status, band: it.band, current: it.current ?? null, trigger: it.trigger ?? "",
@@ -93,11 +101,11 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
       }, trackers, closes[it.ticker]));
     }
     return m;
-  }, [rows, trackers, closes]);
+  }, [allRows, trackers, closes]);
   const inChip = (c: BandChip, r: DerivedRow, includeSuppressed = false) => {
     if (!SEG_CHIPS.includes(c)) return matchesChip(c, r.item.status, (r.item as any).band);
-    const s = segs.get(r)!;
-    return s.segment === c && (includeSuppressed || !s.suppressed);
+    const s = segs.get(r);
+    return s?.segment === c && (includeSuppressed || !s.suppressed);
   };
   const counts = useMemo(() => {
     const c = Object.fromEntries(BAND_CHIPS.map((b) => [b.key, 0])) as Record<BandChip, number>;
@@ -105,8 +113,7 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
     return c;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, segs]);
-  const segVals = [...segs.values()];
-  const newCount = segVals.filter((s) => s.state === "NEW").length;
+  const segVals = rows.flatMap((r) => { const s = segs.get(r); return s ? [s] : []; });
   const suppressedCount = segVals.filter((s) => s.suppressed).length;
   const active = chip ?? defaultChip(counts);
 
@@ -115,7 +122,7 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
     const rank = (r: DerivedRow) => { const st = segs.get(r)?.state; return st === "NEW" ? 0 : st === "HANDLED" ? 1 : 2; };
     return rows
       .filter((r) => inChip(active, r, active === "RESET" && showSuppressed))
-      .map((r) => ({ r, dist: active === "RESET" ? segs.get(r)!.belowPct : distToTriggerPct(r.currentPrice ?? r.item.current, r.item.triggerPriceNumeric) }))
+      .map((r) => ({ r, dist: active === "RESET" ? segs.get(r)?.belowPct : distToTriggerPct(r.currentPrice ?? r.item.current, r.item.triggerPriceNumeric) }))
       .sort((a, b) => (active === "RESET" ? rank(a.r) - rank(b.r) : 0) || (a.dist ?? Infinity) - (b.dist ?? Infinity));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, active, segs, showSuppressed]);
@@ -124,13 +131,11 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
     <div style={{ marginBottom: 14 }}>
       <ChipGroup ariaLabel="Band filter">
         {BAND_CHIPS.map((b) => (
-          <Chip key={b.key} label={b.key === "RESET" ? `Reset · ${newCount} new` : b.label} count={counts[b.key]} active={active === b.key} onClick={() => onChip(b.key)} />
+          <Chip key={b.key} label={b.key === "RESET" ? resetChipLabel(segVals) : b.label} count={b.key === "RESET" ? undefined : counts[b.key]} active={active === b.key} onClick={() => onChip(b.key)} />
         ))}
       </ChipGroup>
       {active === "RESET" && suppressedCount > 0 && (
-        <button onClick={() => setShowSuppressed((v) => !v)} style={{ ...mono(9, "var(--text-mid)"), marginTop: 8, background: "none", border: "1px solid var(--rim)", padding: "3px 8px", cursor: "pointer" }}>
-          {showSuppressed ? "Hide" : "Show"} suppressed ({suppressedCount})
-        </button>
+        <Chip label={`${showSuppressed ? "Hide" : "Show"} suppressed (${suppressedCount})`} active={showSuppressed} onClick={() => setShowSuppressed((v) => !v)} />
       )}
       {active !== "ALL" && (
         <div style={{ marginTop: 10, border: "1px solid var(--rim)", background: "var(--panel)" }}>
@@ -140,7 +145,8 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
             const band = normBand((r.item as any).band);
             const isEvent = normStatusToken(r.item.status).startsWith("WAIT_EVENT");
             const gate = gates.get(t);
-            const seg = segs.get(r)!;
+            const seg = segs.get(r);
+            if (!seg) return null;
             const segPill = SEG_CHIPS.includes(active) && seg.state ? (
               <span style={{ ...mono(8, PILL[seg.state]), border: `1px solid ${PILL[seg.state]}`, padding: "1px 6px", borderRadius: 2 }}>
                 {seg.state === "NEW" ? "RE-RUN RCIS" : seg.state === "HYGIENE" ? "DATA" : seg.state}
@@ -170,10 +176,10 @@ export default function BandChipView({ rows, chip, onChip, actionCounts, onActio
       )}
       {debug && (
         <div style={{ marginTop: 12, overflowX: "auto", border: "1px solid var(--rim)" }}>
-          <div style={{ ...mono(9, "var(--gold)"), padding: "6px 8px", letterSpacing: "0.12em" }}>SEGMENTS DEBUG · {rows.length} rows</div>
+          <div style={{ ...mono(9, "var(--gold)"), padding: "6px 8px", letterSpacing: "0.12em" }}>SEGMENTS DEBUG · {allRows.length} rows</div>
           <table style={{ ...mono(9, "var(--text-mid)"), borderCollapse: "collapse", width: "100%" }}>
             <thead><tr>{["ticker", "H", "AL", "state", "test matched", "reason text", "tracker key used"].map((h) => <th key={h} style={{ textAlign: "left", padding: "4px 8px", borderBottom: "1px solid var(--rim)" }}>{h}</th>)}</tr></thead>
-            <tbody>{rows.map((r, i) => { const s = segs.get(r)!; return (
+            <tbody>{allRows.map((r, i) => { const s = segs.get(r); if (!s) return null; return (
               <tr key={`dbg-${i}`}>{[<TickerLabel key="t" ticker={r.item.ticker} plain />, r.item.status, (r.item as any).band, s.state ?? s.segment ?? "—", s.test || "—", s.reason || "—", s.trackerKey ?? "—"].map((v, j) => <td key={j} style={{ padding: "3px 8px", borderBottom: "1px solid rgba(28,28,48,0.4)" }}>{v}</td>)}</tr>); })}</tbody>
           </table>
         </div>

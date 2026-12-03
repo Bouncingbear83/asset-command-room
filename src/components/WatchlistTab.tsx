@@ -1271,6 +1271,7 @@ export default function WatchlistTab({ liveData, macroState, scores = [], holdin
       )}
 
       <BandChipView
+        allRows={derived}
         rows={derived.filter((r) => {
           const q = search.trim().toLowerCase();
           if (q && !`${r.item.ticker} ${r.item.name}`.toLowerCase().includes(q)) return false;
