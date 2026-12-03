@@ -511,6 +511,7 @@ function parseScores(rows: Record<string, any>[]) {
       // Live IRR-BB formula output (col AU) — display/gating only
       irrBbSheet: parseNum(findCol(row, "IRR_BB", "irr_bb", "IRR-BB", "IRR BB", "Irr_Bb", "IRR_BB_PCT", "irr_bb_pct")),
       // Raw AU cell (R23 parses strictly: blank, #N/A or text = not evaluated)
+      irrHoldRaw: findCol(row, "irr_hold", "IRR_HOLD", "IRR-HOLD", "IRR HOLD") as unknown,
       irrBbRaw: findCol(row, "IRR_BB", "irr_bb", "IRR-BB", "IRR BB", "Irr_Bb", "IRR_BB_PCT", "irr_bb_pct") as unknown,
       // LIVE_PRICE (col AT) — R23 card text only
       livePrice: parseNum(findCol(row, "LIVE_PRICE", "live_price", "Live_Price", "LIVE PRICE")),

@@ -47,7 +47,7 @@ describe("R23 IRRBB_LOW_HELD", () => {
     expect(irr.slice(4).every((c) => c.severity === "AMBER")).toBe(true);
     const rgen = irr.find((c) => c.ticker === "RGEN")!;
     expect(rgen.key).toBe("RGEN:IRRBB_LOW_HELD");
-    expect(rgen.reasons[0]).toBe("IRR-BB 0.4% < 15% hurdle · spot 5.2 vs BB 12 @ 2028-06-30 · quartet 2026-07-01");
+    expect(rgen.reasons[0]).toBe("IRR-HOLD 0.4% < 15% hurdle · spot 5.2 vs BB 12 @ 2028-06-30 · quartet 2026-07-01 · IRR-HOLD missing");
   });
 
   it("artefact guard: AU < -50 or > 150 emits IRRBB_DATA_CHECK (GREY) instead", () => {
@@ -208,7 +208,7 @@ describe("D3 IRR-BB chip and D4 stale-quartet chip", () => {
     const holdings: HoldingIn[] = [{ ticker: "FCX", account: "SIPP", price: 40, trigger_review_date: "2026-11-20", trigger_review_note: "2026-10-20 HOLD through Q3" }];
     const s = buildSurface({ ...base, holdings, scores: [held("FCX", "11%"), held("RGEN", "0.4%"), held("TEM", "6.2%")] });
     const chip = doctrineChecks({ gm: null, dpPct: null, surface: s, driverCaps: null }).find((c) => c.id === "irrbb")!;
-    expect(chip.label).toBe("IRR-BB held 3 · 2 decide / 1 superseded");
+    expect(chip.label).toBe("IRR-HOLD held 3 · 2 decide / 1 superseded");
   });
   it("CLF (DORMANT) and NSISB.CO (163.7%) are excluded; label “Stale quartets N held · M total”", () => {
     const scores: ScoreIn[] = [

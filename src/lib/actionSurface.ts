@@ -117,6 +117,8 @@ export interface ScoreIn {
   ticker: string; heldStatus?: string; irrBbSheet?: number | null; score?: number | null;
   /** SCORES AU raw cell (R23 strict parse). Falls back to irrBbSheet (sheet fraction) when absent. */
   irrBbRaw?: unknown;
+  /** SCORES irr_hold raw cell (OB §3.4.8c, read by header). R23 uses it; blank falls back to IRR-BB. */
+  irrHoldRaw?: unknown;
   /** AK bull_base · AO BULL_BEAR_AT_DATE · AR BB_TARGET_DATE · AT LIVE_PRICE — card text / R24 age only. */
   bullBase?: number | null; bullBearAtDate?: string | null; bbTargetDate?: string | null; livePrice?: number | null;
   /** SCORES RETURN_PROFILE — HEDGE / VEHICLE are exempt from R23. */
@@ -323,6 +325,12 @@ export function scoreIrrPct(s: ScoreIn): number | null {
   if (s.irrBbRaw !== undefined) return parseIrrBbCell(s.irrBbRaw);
   return s.irrBbSheet == null || !Number.isFinite(s.irrBbSheet) ? null : s.irrBbSheet * 100;
 }
+/** R23 — IRR-HOLD percent (OB §3.4.8c); a blank/unparseable cell falls back to IRR-BB with missing=true. */
+export function scoreIrrHoldPct(s: ScoreIn): { irr: number | null; missing: boolean } {
+  const h = parseIrrBbCell(s.irrHoldRaw);
+  if (h != null) return { irr: h, missing: false };
+  return { irr: scoreIrrPct(s), missing: true };
+}
 const fmtNum = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "—" : String(+n.toFixed(4)));
 export interface IrrBbLow { ticker: string; kind: "LOW" | "DATA_CHECK"; severity: Severity; irr: number; text: string }
 /** R23 — SCORES only: HELD rows whose AU parses below the hurdle (artefacts → DATA_CHECK). One per ticker. */
@@ -333,18 +341,19 @@ export function irrbbLowHeld(scores: ScoreIn[]): IrrBbLow[] {
     const t = up(s.ticker);
     if (!t || seen.has(t) || up(s.heldStatus) !== "HELD") continue;
     if ((IRRBB_EXEMPT_PROFILES as readonly string[]).includes(up(s.returnProfile))) continue; // OB §3.4.0
-    const irr = scoreIrrPct(s);
+    const { irr, missing } = scoreIrrHoldPct(s);
     if (irr == null) continue;
+    const miss = missing ? " · IRR-HOLD missing" : "";
     if (irr < IRRBB_ARTEFACT_LOW || irr > IRRBB_ARTEFACT_HIGH) {
       seen.add(t);
       out.push({ ticker: t, kind: "DATA_CHECK", severity: "GREY", irr,
-        text: `IRR-BB ${irr.toFixed(1)}% outside ${IRRBB_ARTEFACT_LOW}…${IRRBB_ARTEFACT_HIGH}%: check SCORES AU` });
+        text: `IRR-HOLD ${irr.toFixed(1)}% outside ${IRRBB_ARTEFACT_LOW}…${IRRBB_ARTEFACT_HIGH}%: check SCORES irr_hold${miss}` });
       continue;
     }
     if (irr >= IRRBB_HURDLE_PCT) continue;
     seen.add(t);
     out.push({ ticker: t, kind: "LOW", severity: irr < IRRBB_RED_PCT ? "RED" : "AMBER", irr,
-      text: `IRR-BB ${irr.toFixed(1)}% < ${IRRBB_HURDLE_PCT}% hurdle · spot ${fmtNum(s.livePrice)} vs BB ${fmtNum(s.bullBase)} @ ${isoDate(s.bbTargetDate) || "—"} · quartet ${isoDate(s.bullBearAtDate) || "—"}` });
+      text: `IRR-HOLD ${irr.toFixed(1)}% < ${IRRBB_HURDLE_PCT}% hurdle · spot ${fmtNum(s.livePrice)} vs BB ${fmtNum(s.bullBase)} @ ${isoDate(s.bbTargetDate) || "—"} · quartet ${isoDate(s.bullBearAtDate) || "—"}${miss}` });
   }
   return out;
 }
@@ -845,7 +854,7 @@ export function buildSurface(a: BuildArgs): Surface {
     const nextReview = rows.map((h) => isoDate(h.trigger_review_date)).filter(Boolean).sort()[0] || null;
     const base = {
       ticker: r.ticker, trigger_type: r.kind === "LOW" ? "IRRBB_LOW_HELD" : "IRRBB_DATA_CHECK",
-      title: r.kind === "LOW" ? "IRR-BB below hurdle" : "IRR-BB data check", lane, severity: r.severity,
+      title: r.kind === "LOW" ? "IRR-HOLD below hurdle" : "IRR-HOLD data check", lane, severity: r.severity,
       doctrine: r.kind === "LOW" && r.severity === "RED",
       fired_at: today, source: "SCORES", source_ref: null, gate_test: null, verdict_at: verdict, next_review: nextReview,
       layer: rows[0]?.layer, reason: r.text,
@@ -1327,7 +1336,7 @@ export function doctrineChecks(i: DoctrineInput): DoctrineChip[] {
         detail: `Posture ${DP_MIN_PCT}–${DP_MAX_PCT}%`, link: { tab: "holdings" } });
   if (!sf) {
     for (const [id, label, link] of [
-      ["irrbb", "IRR-BB held", { tab: "command", anchor: "action-inbox" }],
+      ["irrbb", "IRR-HOLD held", { tab: "command", anchor: "action-inbox" }],
       ["quartets", "Stale quartets", { tab: "intelligence" }],
       ["sleeves", "Sleeve floors", { tab: "command", anchor: "capital-queue" }],
       ["cash", "Cash recon", { tab: "holdings" }],
@@ -1340,7 +1349,7 @@ export function doctrineChecks(i: DoctrineInput): DoctrineChip[] {
     const sup = low.length - live.length;
     const red = live.filter((r) => r.severity === "RED").length, amber = live.length - red;
     const dataChecks = [...sf.decide, ...sf.watch].filter((c) => c.trigger_type === "IRRBB_DATA_CHECK").length;
-    chips.push({ id: "irrbb", label: low.length ? `IRR-BB held ${low.length} · ${live.length} decide / ${sup} superseded` : "IRR-BB held",
+    chips.push({ id: "irrbb", label: low.length ? `IRR-HOLD held ${low.length} · ${live.length} decide / ${sup} superseded` : "IRR-HOLD held",
       rag: red ? "RED" : amber || dataChecks ? "AMBER" : "GREEN",
       detail: low.length + dataChecks
         ? `${red} red · ${amber} amber · ${sup} superseded${dataChecks ? ` · ${dataChecks} data check` : ""} (< ${IRRBB_HURDLE_PCT}% hurdle; HEDGE/VEHICLE exempt)`
